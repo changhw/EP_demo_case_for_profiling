@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Run in Bash on a Raven compute node with at least six physical cores.
+# bash vtune_commands_3a66e7797.txt            # current branch, installed code 63db67b60
+# bash vtune_commands_3a66e7797.txt prototype  # optional staged two-element curl/delta
+# Each invocation prints a fresh vtune_direct.* directory. Keep it for analysis.
+
+set -eo pipefail
+demo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd "$demo"
+revision=3a66e7797ca6389f8da48f5fa975de1ee046487a
+variant=${1-installed}
+if (( $# > 1 )); then variant=invalid; fi
+case "$variant" in
+  installed)
+    binary=bin/kinetic_main
+    expected=883c1b468345a23d09383927ab2a6e4d55d26661e2f158dfad5eb50ae00c0814
+    ;;
+  prototype)
+    binary=ep_profile.7baIhHxx/dispatch/kinetic_main
+    expected=308b3e392d00f983df06ccf48e3c23e9b20f78ebfd10f8519e4442d1e2635636
+    patch=ep_profile.7baIhHxx/two-elements.patch
+    echo "441e65418b9c796a5a78796796777604dac092ac3a505bae9ddced696be223fc  $patch" | sha256sum -c -
+    ;;
+  *)
+    echo "Usage: bash $0 [installed|prototype]" >&2
+    exit 2
+    ;;
+esac
+echo "Profiling $variant ($binary)"
+echo "$expected  $binary" | sha256sum -c - || {
+  echo "Build mismatch. Check $binary before profiling." >&2
+  exit 1
+}
+hostname
+taskset -pc $$
+
+module purge
+module load intel/2025.1 impi/2021.15 mkl/2026.0 \
+  hdf5-mpi/1.14.1 fftw-mpi/3.3.10 vtune/2025.1
+
+export I_MPI_EXTRA_FILESYSTEM=${I_MPI_EXTRA_FILESYSTEM:-1}
+if [[ ! -r /usr/lib64/libgpfs.so && -r "$HOME/gpfs_lib/libgpfs.so" ]]; then
+  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HOME/gpfs_lib"
+fi
+
+(
+  work=$(mktemp -d "$PWD/vtune_direct.XXXXXXXX")
+  echo "Results and logs: $work"
+  cp vtune_prof/{vt_run.sh,vt_wrap.sh,vt_report.sh,input_fu_2006,*.dat} "$work/"
+  cp "$binary" "$work/kinetic_main"
+  if [[ $variant == prototype ]]; then cp "$patch" "$work/"; fi
+  cd "$work"
+  cmp kinetic_main "$demo/$binary"
+  sha256sum kinetic_main | tee SHA256SUM
+  grep -q "^$expected " SHA256SUM
+
+  # Patch only the local copy of vt_run.sh
+  sed -i 's|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true"|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true -knob sampling-interval=5"|' vt_run.sh
+  sed -i 's|cmd=( vtune -collect "$VT_ANALYSIS" |cmd=( vtune -collect "$VT_ANALYSIS" -data-limit=0 -finalization-mode=full |' vt_run.sh
+  grep -q 'sampling-interval=5' vt_run.sh
+  grep -q 'finalization-mode=full' vt_run.sh
+
+  sha256sum input_fu_2006 *.dat ../initial_state/{jorek_ep_init,part_restart_init}.h5 > SHA256SUM_inputs
+  { hostname; git -C "$HOME/jorek" rev-parse HEAD; taskset -pc $$; grep Cpus_allowed_list /proc/self/status
+    echo "base_revision=$revision"
+    echo "variant=$variant"
+    echo "binary=$binary"
+    echo "sha256=$expected"
+    echo "perf_event_max_sample_rate before: $(cat /proc/sys/kernel/perf_event_max_sample_rate)"
+    echo "perf_event_paranoid: $(cat /proc/sys/kernel/perf_event_paranoid)"; } | tee profile_host.txt
+
+  export NP=6 VT_THREADS=1 VT_SCOPE=job
+  # Profile the installed defaults even if the shell was used for SIMD experiments.
+  for option in ${!EPF_SIMD_@}; do unset "$option"; done
+  check_simulation() {
+    local log=$1
+    if grep -Fq -e 'HDF5-DIAG: Error' -e 'MPI_File_open failed' "$log" ||
+       ! grep -Fq '[EPF_SIMD EXPERIMENTAL] mode=simd4 width=4 sched=batch sort=elm regroup=256 math=svml deposit=same_elm_combine stats=F' "$log" ||
+       [[ $(grep -c 'After step' "$log") != 2 ||
+          $(grep -Ec '2548 out of +2548' "$log") != 2 ||
+          $(grep -Ec 'Superparticles in use +99992 of' "$log") != 2 ]]; then
+      echo "Invalid simulation. Check MPI-IO, SIMD mode and particle counts in $work/$log" >&2
+      exit 1
+    fi
+    grep -E 'After step|Superparticles in use' "$log"
+  }
+  prefix=()
+  if command -v hpcmd_suspend >/dev/null; then prefix=(hpcmd_suspend); fi
+
+  # Collect UA even if hardware Hotspots fails. Last time only one rank
+  # received Hotspots CPU time, while UA cycles covered all six.
+  if "${prefix[@]}" ./vt_run.sh hs; then
+    check_simulation logfile_vt_hs
+  else
+    tail -20 logfile_vt_hs >&2 || true
+    echo "Hardware Hotspots failed. Trying user-mode sampling." >&2
+    if ./vt_run.sh hs-user; then
+      check_simulation logfile_vt_hsu
+    else
+      tail -20 logfile_vt_hsu >&2 || true
+      echo "Both Hotspots modes failed. Trying UA independently." >&2
+    fi
+  fi
+  echo "perf_event_max_sample_rate after hs: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+
+  if "${prefix[@]}" ./vt_run.sh ua; then
+    check_simulation logfile_vt_ua
+    ua_status=0
+  else
+    tail -20 logfile_vt_ua >&2 || true
+    echo "UA collection failed. Keeping all available data." >&2
+    ua_status=1
+  fi
+  echo "perf_event_max_sample_rate after ua: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+  ./vt_report.sh
+  # Whole-run rank/core coverage. Select EP time windows during analysis.
+  for result in vt_hs* vt_ua*; do
+    [[ -d "$result" ]] || continue
+    case "$result" in vt_ua*) kind=hw-events ;; *) kind=hotspots ;; esac
+    vtune -report "$kind" -r "$result" -group-by process,cpuid -format csv -csv-delimiter comma \
+      >"reports/${result}_coverage.csv" 2>"reports/${result}_coverage.err" ||
+      echo "Coverage export failed for $result. See reports/ for details." >&2
+  done
+  sha256sum -c SHA256SUM SHA256SUM_inputs
+  echo "Results and logs: $work"
+  exit "$ua_status"
+)

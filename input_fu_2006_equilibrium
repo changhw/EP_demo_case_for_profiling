@@ -1,0 +1,101 @@
+ &in1
+ ! Total-pressure equilibrium, with no EP group. Run jorek_model710 first.
+ ! --- TIME STEPPING ---
+ restart = .f.
+ !tstep_n = 0.01, 0.03, 0.05, 0.1, 0.3
+ !nstep_n =  20 20 20 20 2000
+ tstep = 0.5
+ nstep = 0
+ nout = 100
+ time_evol_scheme = 'Gears'
+ linear_run = .t.
+ keep_current_prof = .t.
+ write_ps = .f.
+ iter_precon = 40
+ fix_axis_nodes = .t.
+ force_central_node = .t.
+ treat_axis = .f.
+
+
+ !use_mumps_eq =.true.
+ !use_pastix_eq = .false.
+ !use_pastix = .true.
+ !use_strumpack = .true.
+
+ ! --- GRID PARAMETERS ---
+ n_R      = 0
+ n_Z      = 0
+ n_radial = 21
+ n_pol    = 21
+
+ n_flux   = 21
+ n_tht = 21
+ n_leg            = 0
+ n_private        = 0
+ dPSI_open        = 0
+ dPSI_private     = 0
+
+ fbnd(1)   = 2.
+ fbnd(2:4) = 0.
+ mf        = 0
+
+ ellip  = 1.0
+ tria_u = 0.
+ tria_l = 0.
+ quad_u = -0.
+ quad_l = -0.
+
+ xampl  = 0.
+ xsig   = 1.
+ xwidth = 0.
+ xtheta = 0.
+ xshift = 0.
+ xpoint = .f.
+ xcase  = 1
+ mf     = 0
+ xsig   = 1.
+
+ R_geo = 2.763
+ Z_geo = 0.
+
+ F0    = 2.763
+ psi_axis_init = -0.40461095699999994 ! -0.053 * R_geo**2
+ amix = 0.
+ equil_accuracy = 1.d-9
+ freeboundary = .f.
+
+ amin     = 1.0
+
+ ! --- VISCO-RESISTIVE PARAMETERS ---
+ eta              =  0d0 !1d-10
+ visco            =  3d-8
+ visco_par        =  3d-8
+ eta_num          =  0d0 !1d-15
+ visco_num        =  1d-15
+ eta_T_dependent  =  .false.
+ visco_T_dependent=  .false.
+
+ ! --- DIFFUSIVITY PROFILES ---
+ D_par       = 0.d0
+ D_perp      = 1.d-8
+ ZK_par      = 1.d0
+ ZK_perp     = 1.d-8
+ d_perp_num       =  1d-16
+ zk_perp_num      =  1d-16
+ ZKpar_T_dependent= .false.
+
+ ! --- SOURCES ---
+ particlesource = 0.0
+ particlesource_psin = 0.9
+ particlesource_sig = 0.025
+ heatsource = 0.0 !2.d-7
+ heatsource_psin = 0.45
+ heatsource_sig = 0.1
+
+ central_density = 2.489
+ central_mass = 2.0
+ ffprime_file = 'ffprime_vs_psin_reduced_inverted.dat'
+ T_file       = 'T_vs_psin_reduced.dat'
+ rho_file     = 'rho_vs_psin_reduced.dat'
+
+&end

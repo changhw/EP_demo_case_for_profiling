@@ -1,0 +1,76 @@
+# Interactive VTune profiling of installed bin/kinetic_main (63db67b60)
+# Run from a bash shell outside the sandbox.
+# Send back the printed vtune_direct.* path.
+
+set -eo pipefail
+expected=883c1b468345a23d09383927ab2a6e4d55d26661e2f158dfad5eb50ae00c0814
+demo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+hostname
+taskset -pc $$
+
+module purge
+module load intel/2025.1 impi/2021.15 mkl/2026.0 \
+  hdf5-mpi/1.14.1 fftw-mpi/3.3.10 vtune/2025.1
+
+(
+  cd "$demo"
+  printf '%s  bin/kinetic_main\n' "$expected" | sha256sum -c - || {
+    echo "Unexpected build. Check bin/kinetic_main against revision 63db67b60 before profiling." >&2
+    exit 1
+  }
+  work=$(mktemp -d "$PWD/vtune_direct.XXXXXXXX")
+  echo "Results and logs: $work"
+  cp vtune_prof/{vt_run.sh,vt_wrap.sh,vt_report.sh,input_fu_2006,*.dat} "$work/"
+  cp bin/kinetic_main "$work/"                      # current installed build, not vtune_prof's
+  cd "$work"
+  cmp kinetic_main "$demo/bin/kinetic_main"
+  sha256sum kinetic_main | tee SHA256SUM
+  grep -q "^$expected " SHA256SUM
+
+  # Patch only the local copy of vt_run.sh
+  sed -i 's|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true"|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true -knob sampling-interval=5"|' vt_run.sh
+  sed -i 's|cmd=( vtune -collect "$VT_ANALYSIS" |cmd=( vtune -collect "$VT_ANALYSIS" -data-limit=0 -finalization-mode=full |' vt_run.sh
+  grep -q 'sampling-interval=5' vt_run.sh
+  grep -q 'finalization-mode=full' vt_run.sh
+
+  { hostname; git -C ~/jorek rev-parse HEAD; taskset -pc $$; grep Cpus_allowed_list /proc/self/status
+    echo "perf_event_max_sample_rate before: $(cat /proc/sys/kernel/perf_event_max_sample_rate)"
+    echo "perf_event_paranoid: $(cat /proc/sys/kernel/perf_event_paranoid)"; } | tee profile_host.txt
+
+  export NP=6 VT_THREADS=1 VT_SCOPE=job
+  # Profile the installed defaults even if the shell was used for SIMD experiments.
+  for option in ${!EPF_SIMD_@}; do unset "$option"; done
+  check_simulation() {
+    local log=$1
+    if grep -Fq -e 'HDF5-DIAG: Error' -e 'MPI_File_open failed' "$log" ||
+       ! grep -Fq '[EPF_SIMD EXPERIMENTAL] mode=simd4 width=4' "$log" ||
+       [[ $(grep -c 'After step' "$log") != 2 ||
+          $(grep -Ec '2548 out of +2548' "$log") != 2 ||
+          $(grep -Ec 'Superparticles in use +99992 of' "$log") != 2 ]]; then
+      echo "Invalid simulation. Check MPI-IO, SIMD mode and particle counts in $work/$log" >&2
+      exit 1
+    fi
+    grep -E 'After step|Superparticles in use' "$log"
+  }
+  prefix=()
+  if command -v hpcmd_suspend >/dev/null; then prefix=(hpcmd_suspend); fi
+
+  if "${prefix[@]}" ./vt_run.sh hs; then
+    echo "perf_event_max_sample_rate after hs: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+    check_simulation logfile_vt_hs
+    if "${prefix[@]}" ./vt_run.sh ua; then
+      check_simulation logfile_vt_ua
+    else
+      echo "Microarchitecture analysis failed. Keeping the hotspots results." >&2
+      tail -20 logfile_vt_ua
+    fi
+    echo "perf_event_max_sample_rate after ua: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+  else
+    tail -20 logfile_vt_hs
+    ./vt_run.sh hs-user || { tail -20 logfile_vt_hsu; exit 1; }
+    check_simulation logfile_vt_hsu
+  fi
+  ./vt_report.sh
+  echo "Results and logs: $work"
+)

@@ -1,0 +1,158 @@
+ &in1
+ ! --- TIME STEPPING ---
+ restart = .t.
+ !tstep_n = 0.01, 0.03, 0.05, 0.1, 0.3
+ !nstep_n =  20 20 20 20 2000
+ tstep = 0.5
+ nstep = 5
+ nout = 2
+ nout_particles = 2
+ time_evol_scheme = 'Gears'
+ linear_run = .f.
+ keep_current_prof = .t.
+ write_ps = .f.
+ iter_precon = 40
+ fix_axis_nodes = .t.
+ force_central_node = .t.
+ treat_axis = .f.
+
+ output_mode_structure_nstep  = 10
+ output_mode_structure_n_cut  = 1
+ output_mode_structure_m_cut  = 5
+ output_mode_structure_nTht   = 128
+ output_mode_structure_nstpts = 100
+
+
+ ! Particle projection uses the same STRUMPACK library as the reference fluid solve.
+ use_mumps_prj = .false.
+ use_pastix_prj = .false.
+ use_strumpack_prj = .true.
+
+ !use_mumps_eq =.true.
+ !use_pastix_eq = .false.
+ !use_pastix = .true.
+ !use_strumpack = .true.
+
+
+ ! --- ENERGETIC PARTICLES: Fu et al., Phys. Plasmas 13, 052517 (2006), Sec. III ---
+ ! Keep the TOTAL equilibrium pressure in T_file. kinetic_main subtracts p_h once,
+ ! after a fresh load; restart_particles=.t. resumes an already balanced pair.
+ ! Set beta_fraction=0 for the pure-MHD limit (no EP loading or subtraction).
+ part_group_configs(1)%id                = 'Fuh'
+ part_group_configs(1)%Z                 = 1
+ part_group_configs(1)%mass              = 0.3073040115687984d0 ! benchmark mass [amu]
+ part_group_configs(1)%coupling_scheme   = 'epf'
+ part_group_configs(1)%type              = 'particle_kinetic_leapfrog'
+ part_group_configs(1)%n_particles       = 100000
+ part_group_configs(1)%init_function     = 'slowing_down'
+ part_group_configs(1)%v0                = 3.7881153022419596d6 ! [m/s], 4 v_A at B_axis=0.9652062415 T
+ part_group_configs(1)%vc                = 2.1971068753003366d6 ! [m/s], 0.58 v0
+ part_group_configs(1)%radial_profile    = 'fu_orbit'
+ part_group_configs(1)%psi_scale         = 0.25d0
+ part_group_configs(1)%n_phi_planes      = 8
+ part_group_configs(1)%beta_fraction     = 0.25d0 ! ANALYTIC TARGET central beta_h/beta_total
+ part_group_configs(1)%subtract_pressure = .true.
+ part_group_configs(1)%pressure_profile  = 'analytic_exponential'
+ part_group_configs(1)%pressure_psi_scale = 0.25d0
+ part_group_configs(1)%pressure_quad_subdiv = 8
+ part_group_configs(1)%pressure_bins     = 50
+ part_group_configs(1)%pressure_width    = 0.04d0 ! normalized poloidal flux
+ ! Starting orbit-integration settings: converge dt and duration independently.
+ ! part_group_configs(1)%orbit_dt          = 2d-8  ! [s], guiding-centre integration
+ ! part_group_configs(1)%orbit_steps       = 5000  ! averaging time 100 microseconds
+ part_group_configs(1)%orbit_avg_mode  = 'closed_orbit'
+ part_group_configs(1)%orbit_ds        = 0.05  ! positive spatial step [m]
+ part_group_configs(1)%orbit_max_steps = 20000  ! maximum initial step count
+ part_group_configs(1)%orbit_flux_coord = 'psi_p'
+ part_group_configs(1)%orbit_flr_margin = 0.d0
+ restart_particles = .true.
+ use_manual_random_seed = .true.
+ manual_seed = 498932990
+ init_particles_only = .false.
+ tstep_particles = 2d-10 ! [s], full-orbit pusher; ~100 steps per gyroperiod
+ ! Keep n=0 feedback: its pressure balances the subtracted thermal pressure.
+ EP_proj_harmonic = -1
+ filter_perp = 0.d0
+ filter_hyper = 1d-9
+ filter_par = 1.d-3
+ filter_perp_n0 = 0.d0
+ filter_hyper_n0 = 1d-9
+ filter_par_n0 = 1.d-3
+
+ ! --- GRID PARAMETERS ---
+ n_R      = 0
+ n_Z      = 0
+ n_radial = 21
+ n_pol    = 21
+
+ n_flux   = 21
+ n_tht = 21
+ n_leg            = 0
+ n_private        = 0
+ dPSI_open        = 0
+ dPSI_private     = 0
+
+ fbnd(1)   = 2.
+ fbnd(2:4) = 0.
+ mf        = 0
+
+ ellip  = 1.0
+ tria_u = 0.
+ tria_l = 0.
+ quad_u = -0.
+ quad_l = -0.
+
+ xampl  = 0.
+ xsig   = 1.
+ xwidth = 0.
+ xtheta = 0.
+ xshift = 0.
+ xpoint = .f.
+ xcase  = 1
+ mf     = 0
+ xsig   = 1.
+
+ R_geo = 2.763
+ Z_geo = 0.
+
+ F0    = 2.763
+ psi_axis_init = -0.40461095699999994 ! -0.053 * R_geo**2
+ amix = 0.
+ equil_accuracy = 1.d-9
+ freeboundary = .f.
+
+ amin     = 1.0
+
+ ! --- VISCO-RESISTIVE PARAMETERS ---
+ eta              =  0d0 !1d-10
+ visco            =  3d-8
+ visco_par        =  3d-8
+ eta_num          =  0d0 !1d-15
+ visco_num        =  1d-15
+ eta_T_dependent  =  .false.
+ visco_T_dependent=  .false.
+
+ ! --- DIFFUSIVITY PROFILES ---
+ D_par       = 0.d0
+ D_perp      = 1.d-8
+ ZK_par      = 1.d0
+ ZK_perp     = 1.d-8
+ d_perp_num       =  1d-16
+ zk_perp_num      =  1d-16
+ ZKpar_T_dependent= .false.
+
+ ! --- SOURCES ---
+ particlesource = 0.0
+ particlesource_psin = 0.9
+ particlesource_sig = 0.025
+ heatsource = 0.0 !2.d-7
+ heatsource_psin = 0.45
+ heatsource_sig = 0.1
+
+ central_density = 2.489
+ central_mass = 2.0
+ ffprime_file = 'ffprime_vs_psin_reduced_inverted.dat'
+ T_file       = 'T_vs_psin_reduced.dat'
+ rho_file     = 'rho_vs_psin_reduced.dat'
+
+&end

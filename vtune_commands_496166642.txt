@@ -1,0 +1,49 @@
+# Interactive VTune profiling of installed bin/kinetic_main (496166642, SHA-256 fd13efadaba321279a092ddd393f4e613e5fb9262044d48065c1387ee4c68563)
+# Run from a bash shell outside the sandbox.
+# Send back the printed vtune_direct.* path.
+
+hostname
+taskset -pc $$
+
+module purge
+module load intel/2025.1 impi/2021.15 mkl/2026.0 \
+  hdf5-mpi/1.14.1 fftw-mpi/3.3.10 vtune/2025.1
+
+(
+  set -e
+  demo=~/WORKSPACE/2026_EP_test/12_Fu_2006_POP_benchmark/06.1_kink_case_EP_production_beta_fraction_0.25_closed_orbit_ntor5_raven/demo_21x21_100k
+  cd "$demo"
+  work=$(mktemp -d "$PWD/vtune_direct.XXXXXXXX")
+  echo "Results and logs: $work"
+  cp vtune_prof/{vt_run.sh,vt_wrap.sh,vt_report.sh,input_fu_2006,*.dat} "$work/"
+  cp bin/kinetic_main "$work/"                      # current installed build, not vtune_prof's
+  cd "$work"
+  cmp kinetic_main "$demo/bin/kinetic_main"
+  sha256sum kinetic_main | tee SHA256SUM
+  grep -q '^fd13efadaba321279a092ddd393f4e613e5fb9262044d48065c1387ee4c68563 ' SHA256SUM
+
+  # Patch only the local copy of vt_run.sh
+  sed -i 's|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true"|VT_KNOBS="-knob sampling-mode=hw -knob enable-stack-collection=true -knob sampling-interval=5"|' vt_run.sh
+  sed -i 's|cmd=( vtune -collect "$VT_ANALYSIS" |cmd=( vtune -collect "$VT_ANALYSIS" -data-limit=0 -finalization-mode=full |' vt_run.sh
+  grep -q 'sampling-interval=5' vt_run.sh
+  grep -q 'finalization-mode=full' vt_run.sh
+
+  { hostname; git -C ~/jorek rev-parse HEAD; taskset -pc $$; grep Cpus_allowed_list /proc/self/status
+    echo "perf_event_max_sample_rate before: $(cat /proc/sys/kernel/perf_event_max_sample_rate)"
+    echo "perf_event_paranoid: $(cat /proc/sys/kernel/perf_event_paranoid)"; } | tee profile_host.txt
+
+  export NP=6 VT_THREADS=1 VT_SCOPE=job
+  prefix=()
+  if command -v hpcmd_suspend >/dev/null; then prefix=(hpcmd_suspend); fi
+
+  if "${prefix[@]}" ./vt_run.sh hs; then
+    echo "perf_event_max_sample_rate after hs: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+    grep -E 'After step|Superparticles in use' logfile_vt_hs
+    "${prefix[@]}" ./vt_run.sh ua || tail -20 logfile_vt_ua
+    echo "perf_event_max_sample_rate after ua: $(cat /proc/sys/kernel/perf_event_max_sample_rate)" | tee -a profile_host.txt
+  else
+    tail -20 logfile_vt_hs
+    ./vt_run.sh hs-user || { tail -20 logfile_vt_hsu; exit 1; }
+  fi
+  ./vt_report.sh
+)
